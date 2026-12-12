@@ -36,6 +36,6 @@ class AuthConfig {
     'openid',
     //'profile',// Lo mas sencillo posible
     'email',
-    'phone',
+    //'phone', // 12-dic-2026: el registro no pide teléfono. Quitarlo también del App client en Cognito.
   ];
 }
