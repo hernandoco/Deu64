@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:mobile/l10n/l10n.dart';
 import 'package:mobile/models.dart';
 import 'package:mobile/screens/challenge_screen.dart';
 import 'package:mobile/screens/home_screen.dart';
@@ -364,6 +365,65 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Devocional de hoy').hitTestable(), findsNothing);
+    });
+  });
+
+  group('cambio de idioma', () {
+    setUp(() {
+      imageCache.clear();
+      imageCache.clearLiveImages();
+    });
+
+    Future<void> chooseLanguage(WidgetTester tester, String name) async {
+      await tester.tap(find.byIcon(Icons.language_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name).last);
+      // A diferencia de waitForLoad, aquí el tiempo avanza: el menú y la
+      // transición al nuevo Home necesitan correr sus animaciones.
+      for (var i = 0; i < 50; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 100));
+        if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+      }
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('con el tema del idioma guardado, abre el Home en ese idioma', (
+      tester,
+    ) async {
+      addTearDown(L10n.reset);
+      await openHome(tester, {
+        'cache_topic_v1_de': jsonEncode({
+          'topicId': kTestTopicId,
+          'title': 'Nach dem Herzen Gottes',
+          'scenes': [],
+        }),
+        'cache_ui_v1_de': jsonEncode({'home.devotional_today': 'Andacht heute'}),
+      });
+
+      await chooseLanguage(tester, 'Deutsch');
+
+      expect(L10n.lang, 'de');
+      expect(find.text('Andacht heute'), findsOneWidget);
+      expect(find.text('Devocional de hoy'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+
+    testWidgets('sin red ni copia del tema, avisa y vuelve al idioma anterior', (
+      tester,
+    ) async {
+      addTearDown(L10n.reset);
+      await openHome(tester, {});
+
+      await chooseLanguage(tester, 'Deutsch');
+
+      expect(L10n.lang, 'es');
+      expect(
+        find.text('No se pudo cambiar el idioma. Revisa tu conexión.'),
+        findsOneWidget,
+      );
+      expect(find.text('Devocional de hoy'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
     });
   });
 }

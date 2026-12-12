@@ -40,17 +40,25 @@ class _QuizCarouselScreenState extends State<QuizCarouselScreen> {
     _loadQuestions();
   }
 
+  // 12-dic-2026: si falla se guarda el detalle técnico solo para el log; la
+  // pantalla muestra un mensaje claro y el botón Reintentar.
   Future<void> _loadQuestions() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final api = ApiClient();
       final resp = await api.fetchQuestions(widget.topicId);
-
+      if (!mounted) return;
       setState(() {
         _questions = resp.questions;
         _selected = List<int?>.filled(_questions.length, null);
         _loading = false;
       });
     } catch (e) {
+      debugPrint('Quiz: no se pudieron cargar las preguntas: $e');
+      if (!mounted) return;
       setState(() {
         _error = e.toString();
         _loading = false;
@@ -91,7 +99,25 @@ class _QuizCarouselScreenState extends State<QuizCarouselScreen> {
     if (_error != null) {
       return Scaffold(
         appBar: AppBar(title: Text(L10n.t('quiz.title'))),
-        body: Center(child: Text(_error!)),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.wifi_off_rounded, size: 56),
+                const SizedBox(height: 16),
+                Text(L10n.t('quiz.error'), textAlign: TextAlign.center),
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  onPressed: _loadQuestions,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(L10n.t('common.retry')),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
     if (_questions.isEmpty) {

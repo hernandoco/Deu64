@@ -138,6 +138,7 @@ class _HomeTabState extends State<_HomeTab> {
   bool _audioReady = false;
   bool _audioLoading = false;
   bool _playing = false;
+  bool _changingLanguage = false; // cargando textos y tema del idioma nuevo
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
 
@@ -289,20 +290,36 @@ class _HomeTabState extends State<_HomeTab> {
   // Cambia el idioma: guarda la elección, recarga textos y tema, y reemplaza
   // el Home (sin volver a pedir login). Verso, audio, oración, etc. se
   // vuelven a pedir porque el nuevo Home los carga al iniciarse.
+  //
+  // 12-dic-2026: textos y tema se piden en paralelo (sin red se espera un
+  // solo timeout de 6 s, no dos seguidos), se muestra un indicador mientras
+  // tanto y, si el tema no se puede cargar, se vuelve al idioma anterior.
   Future<void> _changeLanguage(String code) async {
-    if (code == L10n.lang) return;
+    if (code == L10n.lang || _changingLanguage) return;
     final nav = Navigator.of(context);
     final cache = widget.imageCacheManager;
-    await L10n.setLanguage(code);
+    final previous = L10n.lang;
+    setState(() => _changingLanguage = true);
     try {
-      final topic = await _api.fetchTopic();
+      // setLanguage cambia L10n.lang antes de su primer await, así que
+      // fetchTopic ya pide (y guarda) el tema en el idioma nuevo.
+      final results = await Future.wait([
+        L10n.setLanguage(code),
+        _api.fetchTopic(),
+      ]);
       nav.pushReplacement(
         MaterialPageRoute(
-          builder: (_) => HomeScreen(topic: topic, imageCacheManager: cache),
+          builder: (_) => HomeScreen(
+            topic: results[1] as TopicResponse,
+            imageCacheManager: cache,
+          ),
         ),
       );
     } catch (_) {
-      _showSnack(L10n.t('info.error'));
+      await L10n.setLanguage(previous);
+      if (!mounted) return;
+      setState(() => _changingLanguage = false);
+      _showSnack(L10n.t('snack.language_failed'));
     }
   }
 
@@ -328,7 +345,7 @@ class _HomeTabState extends State<_HomeTab> {
     final headerHeight = height * 0.576;
     const overlap = 40.0;
 
-    return SingleChildScrollView(
+    final content = SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -584,6 +601,21 @@ class _HomeTabState extends State<_HomeTab> {
           ),
         ],
       ),
+    );
+
+    // Mientras se cambia de idioma: velo con indicador que bloquea los toques.
+    return Stack(
+      children: [
+        content,
+        if (_changingLanguage) ...[
+          const Positioned.fill(
+            child: ModalBarrier(dismissible: false, color: Colors.black26),
+          ),
+          const Positioned.fill(
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ],
+      ],
     );
   }
 }

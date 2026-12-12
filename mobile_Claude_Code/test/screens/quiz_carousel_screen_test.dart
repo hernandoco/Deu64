@@ -153,6 +153,29 @@ void main() {
     await openQuiz(tester);
 
     expect(find.text('Quiz'), findsOneWidget);
-    expect(find.textContaining('preguntas_tema'), findsOneWidget);
+    expect(
+      find.text(
+        'No pudimos cargar las preguntas. Revisa tu conexión e inténtalo de nuevo.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Reintentar'), findsOneWidget);
+    // el detalle técnico (TimeoutException, URL...) ya no se muestra
+    expect(find.textContaining('preguntas_tema'), findsNothing);
+  });
+
+  testWidgets('"Reintentar" vuelve a pedir las preguntas', (tester) async {
+    seedCache({});
+    await openQuiz(tester);
+    expect(find.text('Reintentar'), findsOneWidget);
+
+    // Ahora sí hay copia guardada: el reintento carga el quiz.
+    seedCache(questionsCache(kTwoQuestions));
+    await tester.tap(find.text('Reintentar'));
+    await tester.pump();
+    await waitForLoad(tester);
+
+    expect(find.text('¿Quién guió al pueblo?'), findsOneWidget);
+    expect(find.text('Reintentar'), findsNothing);
   });
 }
