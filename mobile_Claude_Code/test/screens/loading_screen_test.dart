@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/pages/login_page.dart';
 import 'package:mobile/screens/home_screen.dart';
 import 'package:mobile/screens/loading_screen.dart';
+import 'package:mobile/screens/register_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers.dart';
 
@@ -31,6 +33,7 @@ Future<void> openLoading(
   required FakeAuthService auth,
   required FakeCacheManager images,
   Map<String, Object> cache = const {},
+  FakeBackend? backend,
 }) async {
   tester.view.physicalSize = const Size(412, 915);
   tester.view.devicePixelRatio = 1;
@@ -39,7 +42,12 @@ Future<void> openLoading(
   seedCache(cache);
   await pumpScreen(
     tester,
-    LoadingScreen(authService: auth, imageCacheManager: images),
+    LoadingScreen(
+      authService: auth,
+      imageCacheManager: images,
+      api: (backend ?? FakeBackend()).api,
+      timeZone: () async => 'America/Bogota',
+    ),
   );
   await tester.pumpAndSettle(); // primer frame: abre el login
 }
@@ -128,7 +136,11 @@ void main() {
     expect(find.text('Reintentar'), findsOneWidget);
   });
 
-  testWidgets('"Reintentar" vuelve a pedir el login', (tester) async {
+  // 12-dic-2026: antes "Reintentar" volvía a pedir el login. Ahora la sesión
+  // queda abierta, así que solo vuelve a cargar.
+  testWidgets('"Reintentar" vuelve a cargar sin pedir de nuevo el login', (
+    tester,
+  ) async {
     final auth = FakeAuthService();
     await openLoading(
       tester,
@@ -138,9 +150,12 @@ void main() {
     await loginWith(tester, auth);
 
     await tester.tap(find.text('Reintentar'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await waitForLoad(tester);
 
-    expect(find.byType(LoginPage), findsOneWidget);
+    expect(find.byType(LoginPage), findsNothing);
+    expect(auth.calls, 1);
+    expect(find.textContaining('leer_tema'), findsOneWidget);
   });
 
   testWidgets('si se sale del login con "atrás", ofrece volver a '
@@ -198,6 +213,7 @@ void main() {
       LoadingScreen(
         authService: auth,
         imageCacheManager: FakeCacheManager(fails: true),
+        api: FakeBackend().api,
       ),
     );
     await waitForLoad(tester, step: const Duration(milliseconds: 100));
@@ -205,5 +221,129 @@ void main() {
     expect(find.byType(LoginPage), findsNothing);
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(auth.calls, 0);
+  });
+  group('registro (perfil)', () {
+    const doneKey = 'profile_done_v1_sub-prueba';
+
+    Future<void> fillAndSave(WidgetTester tester) async {
+      Future<void> tap(String key) async {
+        final f = find.byKey(Key(key));
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.enterText(find.byKey(const Key('register.firstName')), 'Ana');
+      await tap('register.country');
+      await tester.tap(find.text('Colombia'));
+      await tester.pumpAndSettle();
+      await tap('register.usageTime');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tap('register.adult');
+      await tap('register.terms');
+      await tap('register.save');
+      await waitForLoad(tester, step: const Duration(milliseconds: 100));
+    }
+
+    testWidgets('un usuario nuevo llena el formulario y entra al Home', (
+      tester,
+    ) async {
+      final auth = FakeAuthService();
+      final backend = FakeBackend(profileStatus: 404);
+      await openLoading(
+        tester,
+        auth: auth,
+        images: FakeCacheManager(fails: true),
+        cache: {kTopicCacheKey: kTopicJson},
+        backend: backend,
+      );
+      await loginWith(tester, auth);
+
+      expect(find.byType(RegisterScreen), findsOneWidget);
+      await fillAndSave(tester);
+
+      expect(backend.saved.single['firstName'], 'Ana');
+      expect(find.byType(HomeScreen), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(doneKey), isTrue);
+    });
+
+    testWidgets('un usuario ya registrado no ve el formulario', (tester) async {
+      final auth = FakeAuthService();
+      await openLoading(
+        tester,
+        auth: auth,
+        images: FakeCacheManager(fails: true),
+        cache: {kTopicCacheKey: kTopicJson},
+        backend: FakeBackend(profileStatus: 200),
+      );
+      await loginWith(tester, auth);
+
+      expect(find.byType(RegisterScreen), findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
+    });
+
+    testWidgets('si sale del formulario sin guardar, ofrece completarlo', (
+      tester,
+    ) async {
+      final auth = FakeAuthService();
+      await openLoading(
+        tester,
+        auth: auth,
+        images: FakeCacheManager(fails: true),
+        cache: {kTopicCacheKey: kTopicJson},
+        backend: FakeBackend(profileStatus: 404),
+      );
+      await loginWith(tester, auth);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(HomeScreen), findsNothing);
+      expect(find.text('Completa tu registro para continuar.'), findsOneWidget);
+
+      await tester.tap(find.text('Completar registro'));
+      await tester.pump();
+      await waitForLoad(tester, step: const Duration(milliseconds: 100));
+      expect(find.byType(RegisterScreen), findsOneWidget);
+      expect(auth.calls, 1); // no volvió a pedir el login
+    });
+
+    testWidgets('sin red, quien ya se registró en este teléfono entra igual', (
+      tester,
+    ) async {
+      final auth = FakeAuthService();
+      await openLoading(
+        tester,
+        auth: auth,
+        images: FakeCacheManager(fails: true),
+        cache: {kTopicCacheKey: kTopicJson, doneKey: true},
+        backend: FakeBackend()..offline = true,
+      );
+      await loginWith(tester, auth);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+    });
+
+    testWidgets('sin red y sin registro previo, avisa y permite reintentar', (
+      tester,
+    ) async {
+      final auth = FakeAuthService();
+      await openLoading(
+        tester,
+        auth: auth,
+        images: FakeCacheManager(fails: true),
+        cache: {kTopicCacheKey: kTopicJson},
+        backend: FakeBackend()..offline = true,
+      );
+      await loginWith(tester, auth);
+
+      expect(find.byType(HomeScreen), findsNothing);
+      expect(find.byType(RegisterScreen), findsNothing);
+      expect(find.textContaining('No pudimos revisar tu perfil'), findsOneWidget);
+      expect(find.text('Reintentar'), findsOneWidget);
+    });
   });
 }

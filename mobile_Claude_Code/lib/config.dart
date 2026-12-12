@@ -10,6 +10,13 @@ class AppConfig {
     defaultValue: 'http://192.168.2.5:8080',
   );
 
+  /// Términos y política de privacidad que acepta el usuario al registrarse.
+  /// 12-dic-2026: aún no hay texto ni URL definitivos; el enlace es de
+  /// ejemplo. La versión debe coincidir con currentTermsVersion del backend
+  /// (backend/perfil.go): si cambia, los usuarios deben aceptarlos de nuevo.
+  static const String termsVersion = '2026-12-v1';
+  static const String termsUrl = 'https://example.com/deu64/terminos-y-privacidad';
+
   /// Convierte una ruta relativa del backend ("/static/images/1.jpg") en una
   /// URL completa con [baseUrl]. Una URL que ya es completa queda igual.
   static String resolve(String url) =>

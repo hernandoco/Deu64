@@ -12,8 +12,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:mobile/api.dart';
 import 'package:mobile/auth/auth_token.dart';
 import 'package:mobile/services/auth_service.dart';
 import 'package:mobile/theme/app_theme.dart';
@@ -183,8 +186,19 @@ class FakeAuthService extends AuthService {
   int logoutCalls = 0;
   Completer<AuthorizationTokenResponse?> _pending = Completer();
 
+  /// Usuario de la sesión falsa.
+  @override
+  String? get email => hasSession ? 'ana@example.com' : null;
+
+  @override
+  String? get userId => hasSession ? 'sub-prueba' : null;
+
   @override
   Future<bool> restoreSession() async => hasSession;
+
+  @override
+  Future<String?> validAccessToken() async =>
+      hasSession ? 'access-token' : null;
 
   @override
   Future<void> logout() async {
@@ -199,7 +213,86 @@ class FakeAuthService extends AuthService {
     return _pending.future;
   }
 
-  void succeed(AuthorizationTokenResponse r) => _pending.complete(r);
+  void succeed(AuthorizationTokenResponse r) {
+    hasSession = true;
+    _pending.complete(r);
+  }
   void cancel() => _pending.complete(null);
   void fail(Object error) => _pending.completeError(error);
+}
+
+/// Backend falso para el registro: atiende /api/v1/perfil y /api/v1/paises.
+/// Las demás rutas responden 400, como cualquier petición en los tests, así
+/// que el resto de la app sigue usando la caché.
+class FakeBackend {
+  FakeBackend({this.profileStatus = 200});
+
+  /// Respuesta de GET /perfil: 200 (ya registrado) o 404 (usuario nuevo).
+  int profileStatus;
+
+  /// true: /perfil no responde (sin red).
+  bool offline = false;
+
+  /// Respuesta de PUT /perfil (null = 200 con el perfil guardado).
+  http.Response? saveResponse;
+
+  /// true: /paises falla.
+  bool countriesFail = false;
+
+  final requests = <http.Request>[];
+
+  /// Cuerpos de los PUT /perfil recibidos.
+  final saved = <Map<String, dynamic>>[];
+
+  late final ApiClient api = ApiClient(client: MockClient(_handle));
+
+  static const countries = [
+    {'code': 'AR', 'name': 'Argentina'},
+    {'code': 'CO', 'name': 'Colombia'},
+    {'code': 'PE', 'name': 'Perú'},
+  ];
+
+  Map<String, dynamic> _profile([Map<String, dynamic>? form]) => {
+    'email': 'ana@example.com',
+    'firstName': form?['firstName'] ?? 'Ana',
+    'lastName': form?['lastName'] ?? '',
+    'countryCode': form?['countryCode'] ?? 'CO',
+    'usageTime': form?['usageTime'] ?? '20:00',
+    'timeZone': form?['timeZone'] ?? 'America/Bogota',
+    'language': 'es',
+    'termsVersion': '2026-12-v1',
+    'termsAcceptedAt': '2026-12-12T10:00:00Z',
+    'adultConfirmedAt': '2026-12-12T10:00:00Z',
+  };
+
+  static http.Response json(int status, Object body) => http.Response(
+    jsonEncode(body),
+    status,
+    headers: {'content-type': 'application/json; charset=utf-8'},
+  );
+
+  Future<http.Response> _handle(http.Request req) async {
+    requests.add(req);
+    switch ((req.method, req.url.path)) {
+      case ('GET', '/api/v1/perfil'):
+        if (offline) throw http.ClientException('sin red');
+        return profileStatus == 200
+            ? json(200, _profile())
+            : json(profileStatus, {'error': 'profile_not_found'});
+      case ('PUT', '/api/v1/perfil'):
+        if (offline) throw http.ClientException('sin red');
+        final form = jsonDecode(req.body) as Map<String, dynamic>;
+        saved.add(form);
+        final r = saveResponse;
+        if (r != null) return r;
+        profileStatus = 200;
+        return json(200, _profile(form));
+      case ('GET', '/api/v1/paises'):
+        return countriesFail
+            ? json(500, {'error': 'database_error'})
+            : json(200, {'language': 'es', 'countries': countries});
+      default:
+        return http.Response('', 400);
+    }
+  }
 }

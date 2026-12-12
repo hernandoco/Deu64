@@ -45,6 +45,7 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   just_audio: ^0.10.6
   http: ^1.2.2
+  flutter_timezone: ^5.1.1
 
   
 

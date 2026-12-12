@@ -242,3 +242,92 @@ class InfoContent {
     );
   }
 }
+
+// ---- Registro de usuario (12-dic-2026) -----------------------------------
+
+/// Perfil del usuario (`GET/PUT /api/v1/perfil`). El correo viene de Cognito.
+class UserProfile {
+  final String email;
+  final String firstName;
+  final String lastName;
+  final String countryCode;
+  final String usageTime; // "HH:MM"
+  final String timeZone;
+  final String language;
+  final String termsVersion;
+
+  UserProfile({
+    required this.email,
+    required this.firstName,
+    required this.lastName,
+    required this.countryCode,
+    required this.usageTime,
+    required this.timeZone,
+    required this.language,
+    required this.termsVersion,
+  });
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    return UserProfile(
+      email: json['email'] as String? ?? '',
+      firstName: json['firstName'] as String? ?? '',
+      lastName: json['lastName'] as String? ?? '',
+      countryCode: json['countryCode'] as String? ?? '',
+      usageTime: json['usageTime'] as String? ?? '',
+      timeZone: json['timeZone'] as String? ?? '',
+      language: json['language'] as String? ?? '',
+      termsVersion: json['termsVersion'] as String? ?? '',
+    );
+  }
+}
+
+/// Lo que el formulario envía en `PUT /api/v1/perfil`. No lleva el correo:
+/// el backend lo toma de Cognito.
+class ProfileForm {
+  final String firstName;
+  final String lastName;
+  final String countryCode;
+  final String usageTime;
+  final String timeZone;
+  final String language;
+  final bool acceptsTerms;
+  final String termsVersion;
+  final bool confirmsAdult;
+
+  ProfileForm({
+    required this.firstName,
+    required this.lastName,
+    required this.countryCode,
+    required this.usageTime,
+    required this.timeZone,
+    required this.language,
+    required this.acceptsTerms,
+    required this.termsVersion,
+    required this.confirmsAdult,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'firstName': firstName,
+    'lastName': lastName,
+    'countryCode': countryCode,
+    'usageTime': usageTime,
+    'timeZone': timeZone,
+    'language': language,
+    'acceptsTerms': acceptsTerms,
+    'termsVersion': termsVersion,
+    'confirmsAdult': confirmsAdult,
+  };
+}
+
+/// País del desplegable (`GET /api/v1/paises?lang=xx`).
+class Country {
+  final String code;
+  final String name;
+
+  Country({required this.code, required this.name});
+
+  factory Country.fromJson(Map<String, dynamic> json) => Country(
+    code: json['code'] as String? ?? '',
+    name: json['name'] as String? ?? '',
+  );
+}

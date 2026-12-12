@@ -6,6 +6,8 @@ import '../api.dart';
 import '../image_cache_manager.dart';
 import '../models.dart';
 import 'home_screen.dart';
+import 'register_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../pages/login_page.dart';
 import '../services/auth_service.dart';
@@ -20,14 +22,28 @@ class LoadingScreen extends StatefulWidget {
   /// [sceneImagesCacheManager]; los tests pasan una propia.
   final BaseCacheManager? imageCacheManager;
 
-  const LoadingScreen({super.key, this.authService, this.imageCacheManager});
+  /// Cliente del backend. Si es null se usa uno normal; los tests pasan uno
+  /// con MockClient para simular /api/v1/perfil.
+  final ApiClient? api;
+
+  /// Zona horaria del teléfono para el registro. Si es null se usa el
+  /// plugin (los tests pasan una fija).
+  final Future<String> Function()? timeZone;
+
+  const LoadingScreen({
+    super.key,
+    this.authService,
+    this.imageCacheManager,
+    this.api,
+    this.timeZone,
+  });
 
   @override
   State<LoadingScreen> createState() => _LoadingScreenState();
 }
 
 class _LoadingScreenState extends State<LoadingScreen> {  
-  final _api = ApiClient();
+  late final ApiClient _api = widget.api ?? ApiClient();
   // Un solo AuthService para el login, la sesión guardada y el Home.
   late final AuthService _auth = widget.authService ?? AuthService();
   String? _error;
@@ -36,6 +52,9 @@ class _LoadingScreenState extends State<LoadingScreen> {
   // true si el usuario salió del login con "atrás": se muestra un botón para
   // volver a abrirlo (antes quedaba girando sin salida).
   bool _cancelled = false;
+  // true si el usuario salió del formulario de registro sin guardar: se
+  // muestra un botón para volver a abrirlo.
+  bool _needsRegister = false;
 
   BaseCacheManager get _imageCache =>
       widget.imageCacheManager ?? sceneImagesCacheManager;
@@ -148,6 +167,7 @@ class _LoadingScreenState extends State<LoadingScreen> {
     setState(() {
       _error = null;
       _cancelled = false;
+      _needsRegister = false;
       _status = L10n.t('loading.login');
     });
 
@@ -175,6 +195,12 @@ class _LoadingScreenState extends State<LoadingScreen> {
         return;
       }
     }
+
+    // 0.5) Perfil (12-dic-2026): un usuario nuevo completa el formulario de
+    // registro antes de entrar.
+    setState(() => _status = L10n.t('loading.profile'));
+    if (!await _ensureProfile()) return;
+    if (!mounted) return;
 
     // 1) cargar contenido Temas
     setState(() => _status = L10n.t('loading.connecting'));
@@ -215,9 +241,62 @@ class _LoadingScreenState extends State<LoadingScreen> {
   } catch (e) {
 
     if (!mounted) return;
-    setState(() => _error = e.toString());
+    setState(
+      () => _error = e is ApiException
+          ? L10n.t('loading.profile_error')
+          : e.toString(),
+    );
   }
 }
+
+  /* --------------------------------------------------
+  Function: _ensureProfile (12-dic-2026)
+  Description: true si el usuario ya tiene perfil (o lo acaba de crear con
+  el formulario de registro). Sin red, deja pasar a quien ya se registró en
+  este teléfono (se guarda una marca por usuario de Cognito).
+     --------------------------------------------------*/
+  Future<bool> _ensureProfile() async {
+    final token = await _auth.validAccessToken();
+    if (token == null) throw ApiException(401, 'no_session');
+    final prefs = await SharedPreferences.getInstance();
+    final doneKey = 'profile_done_v1_${_auth.userId ?? ''}';
+
+    final UserProfile? profile;
+    try {
+      profile = await _api.fetchProfile(token);
+    } on ApiException catch (e) {
+      final offline = e.status == 0 || e.status >= 500;
+      if (offline && prefs.getBool(doneKey) == true) return true;
+      rethrow;
+    }
+    if (profile != null) {
+      await prefs.setBool(doneKey, true);
+      return true;
+    }
+
+    // 404: usuario nuevo -> formulario de registro
+    if (!mounted) return false;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => RegisterScreen(
+          auth: _auth,
+          api: _api,
+          timeZone: widget.timeZone,
+        ),
+      ),
+    );
+    if (saved == true) {
+      await prefs.setBool(doneKey, true);
+      return true;
+    }
+    if (mounted) {
+      setState(() {
+        _status = L10n.t('loading.register_required');
+        _needsRegister = true;
+      });
+    }
+    return false;
+  }
 
   @override
   void initState() {
@@ -243,6 +322,11 @@ class _LoadingScreenState extends State<LoadingScreen> {
                     ElevatedButton(
                       onPressed: _load,
                       child: Text(L10n.t('login.button')),
+                    )
+                  else if (_needsRegister)
+                    ElevatedButton(
+                      onPressed: _load,
+                      child: Text(L10n.t('loading.register_button')),
                     )
                   else
                     const CircularProgressIndicator(),
