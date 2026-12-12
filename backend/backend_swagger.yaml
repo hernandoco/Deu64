@@ -15,7 +15,7 @@ servers:
     variables:
       host:
         #default: 200.119.114.203
-        default: 192.168.2.6
+        default: 192.168.2.5
 
 tags:
   - name: Topic
@@ -56,7 +56,7 @@ paths:
                       - index: 1
                         title: "Devocional"
                         description: "..."
-                        imageUrl: "http://192.168.2.6:8080/static/images/1.jpg"
+                        imageUrl: "http://192.168.2.5:8080/static/images/1.jpg"
         "405":
           description: Method Not Allowed
           content:
@@ -281,7 +281,7 @@ paths:
                   value:
                     topicId: "Mensaje de Hoy"
                     title: "Para reflexionar"
-                    audio_url: "http://192.168.2.6:8080/api/v1/Mensaje_audible/archivo"
+                    audio_url: "http://192.168.2.5:8080/api/v1/Mensaje_audible/archivo"
         "405":
           description: Method Not Allowed
           content:
@@ -423,7 +423,7 @@ components:
         imageUrl:
           type: string
           format: uri
-          example: http://192.168.2.6:8080/static/images/1.jpg
+          example: http://192.168.2.5:8080/static/images/1.jpg
 
     QuestionsResponse:
       type: object
@@ -556,7 +556,7 @@ components:
           type: string
           format: uri
           description: URL del archivo de audio (`/api/v1/Mensaje_audible/archivo`).
-          example: http://192.168.2.6:8080/api/v1/Mensaje_audible/archivo
+          example: http://192.168.2.5:8080/api/v1/Mensaje_audible/archivo
 
     ErrorResponse:
       type: object

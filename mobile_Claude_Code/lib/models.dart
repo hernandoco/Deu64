@@ -1,3 +1,5 @@
+import 'config.dart';
+
 class TopicResponse {
   final String topicId;
   final String title;
@@ -27,7 +29,7 @@ class Scene {
       index: json['index'] as int,
       title: json['title'] as String,
       description: json['description'] as String,
-      imageUrl: json['imageUrl'] as String,
+      imageUrl: AppConfig.resolve(json['imageUrl'] as String),
     );
   }
 }
@@ -191,7 +193,7 @@ class AudioMessageResponse {
     return AudioMessageResponse(
       topicId: json['topicId'] as String? ?? '',
       title: json['title'] as String? ?? '',
-      audioUrl: json['audio_url'] as String? ?? '',
+      audioUrl: AppConfig.resolve(json['audio_url'] as String? ?? ''),
     );
   }
 }

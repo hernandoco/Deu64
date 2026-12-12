@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:mobile/config.dart';
 import 'package:mobile/models.dart';
 
 void main() {
@@ -83,5 +84,21 @@ void main() {
     });
 
     expect(audio.audioUrl, 'http://example.com/a.mp3');
+  });
+
+  test('las rutas relativas del backend se completan con AppConfig.baseUrl', () {
+    final scene = Scene.fromJson({
+      'index': 1,
+      'title': 'Escena',
+      'description': '',
+      'imageUrl': '/static/images/1.jpg',
+    });
+    final audio = AudioMessageResponse.fromJson({
+      'audio_url': '/api/v1/Mensaje_audible/archivo',
+    });
+
+    expect(scene.imageUrl, '${AppConfig.baseUrl}/static/images/1.jpg');
+    expect(audio.audioUrl, '${AppConfig.baseUrl}/api/v1/Mensaje_audible/archivo');
+    expect(AudioMessageResponse.fromJson({}).audioUrl, isEmpty);
   });
 }
