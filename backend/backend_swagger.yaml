@@ -32,6 +32,10 @@ tags:
     description: Mensaje de voz de hoy
   - name: Static
     description: Archivos estáticos (imágenes)
+  - name: Profile
+    description: Perfil del usuario (formulario de registro). Requiere login con Cognito.
+  - name: Countries
+    description: Lista de países para el formulario, en el idioma de la app
 
 paths:
   /api/v1/leer_tema:
@@ -386,8 +390,207 @@ paths:
         "404":
           description: No encontrado
 
+  /api/v1/perfil:
+    get:
+      tags: [Profile]
+      summary: Perfil del usuario autenticado
+      description: |
+        Devuelve el perfil si el usuario ya completó el formulario de registro.
+        La app usa el 404 para saber que debe mostrar el formulario.
+        El usuario sale del access token de Cognito (claim `sub`).
+      operationId: getProfile
+      security:
+        - cognito: []
+      responses:
+        "200":
+          description: Perfil completo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: El usuario aún no completó el registro
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                notFound:
+                  value:
+                    error: profile_not_found
+        "500":
+          $ref: "#/components/responses/DatabaseError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    put:
+      tags: [Profile]
+      summary: Crear o actualizar el perfil (formulario de registro)
+      description: |
+        Guarda el formulario. El usuario (`sub`) y el correo salen de Cognito:
+        el `sub` del access token y el correo de `/oauth2/userInfo`. Un correo
+        enviado en el cuerpo se ignora. No se pide teléfono ni datos de los niños.
+
+        - `acceptsTerms` y `confirmsAdult` deben ser `true`.
+        - `termsVersion` debe ser la versión vigente (`2026-12-v1`).
+        - La fecha de aceptación de los términos solo se renueva si cambia la
+          versión; la de confirmación de adulto guarda la primera.
+      operationId: saveProfile
+      security:
+        - cognito: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileRequest"
+      responses:
+        "200":
+          description: Perfil guardado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "400":
+          description: Datos inválidos (JSON mal formado o campos con error)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationError"
+              examples:
+                validation:
+                  value:
+                    error: validation_failed
+                    fields:
+                      firstName: required
+                      countryCode: invalid
+                      termsVersion: outdated
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: La cuenta está desactivada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                inactive:
+                  value:
+                    error: account_inactive
+        "409":
+          description: El correo ya pertenece a otro usuario
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                emailInUse:
+                  value:
+                    error: email_in_use
+        "500":
+          $ref: "#/components/responses/DatabaseError"
+        "502":
+          description: No se pudo obtener el correo desde Cognito
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                emailUnavailable:
+                  value:
+                    error: email_unavailable
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /api/v1/paises:
+    get:
+      tags: [Countries]
+      summary: Países en el idioma de la app
+      description: |
+        Lista de países (tablas `pais` y `pais_nombre`), ordenada
+        alfabéticamente según el idioma. Un idioma no soportado usa `es`.
+        No requiere login.
+      operationId: getCountries
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [es, en, pt, fr, de]
+            default: es
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountriesResponse"
+              examples:
+                de:
+                  value:
+                    language: de
+                    countries:
+                      - code: AF
+                        name: Afghanistan
+                      - code: EG
+                        name: Ägypten
+        "500":
+          $ref: "#/components/responses/DatabaseError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
 
 components:
+  securitySchemes:
+    cognito:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Access token de Cognito (user pool `us-east-2_RlzSOWfNF`). El backend
+        valida firma (JWKS), vencimiento, emisor, `token_use=access` y
+        `client_id`. El ID token no se acepta.
+
+  responses:
+    Unauthorized:
+      description: Falta el token o no es válido
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            missing:
+              value:
+                error: missing_token
+            invalid:
+              value:
+                error: invalid_token
+    DatabaseError:
+      description: Error de la base de datos
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            db:
+              value:
+                error: database_error
+    Unavailable:
+      description: Base de datos o validación de tokens no disponible
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            db:
+              value:
+                error: database_unavailable
+            auth:
+              value:
+                error: auth_unavailable
+
   schemas:
     TopicResponse:
       type: object
@@ -562,6 +765,123 @@ components:
             Ruta relativa del archivo de audio. La app la completa con su
             `baseUrl` (`AppConfig.resolve` en `lib/config.dart`).
           example: /api/v1/Mensaje_audible/archivo
+
+    ProfileRequest:
+      type: object
+      required: [firstName, countryCode, usageTime, timeZone, language, acceptsTerms, termsVersion, confirmsAdult]
+      properties:
+        firstName:
+          type: string
+          maxLength: 80
+          example: Ana
+        lastName:
+          type: string
+          maxLength: 120
+          description: Opcional
+          example: Pérez
+        countryCode:
+          type: string
+          pattern: "^[A-Z]{2}$"
+          description: ISO 3166-1 alfa-2 (de `/api/v1/paises`)
+          example: CO
+        usageTime:
+          type: string
+          pattern: "^[0-2][0-9]:[0-5][0-9]$"
+          description: Hora local estimada de uso (HH:MM), para los recordatorios
+          example: "20:00"
+        timeZone:
+          type: string
+          description: Zona horaria IANA del dispositivo
+          example: America/Bogota
+        language:
+          type: string
+          enum: [es, en, pt, fr, de]
+          example: es
+        acceptsTerms:
+          type: boolean
+          description: Debe ser true
+          example: true
+        termsVersion:
+          type: string
+          description: Versión de los términos que el usuario vio y aceptó
+          example: 2026-12-v1
+        confirmsAdult:
+          type: boolean
+          description: '"Soy mayor de edad y padre, madre o tutor". Debe ser true'
+          example: true
+
+    Profile:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          description: Correo verificado en Cognito
+          example: ana@example.com
+        firstName:
+          type: string
+          example: Ana
+        lastName:
+          type: string
+          description: Vacío si no tiene
+          example: Pérez
+        countryCode:
+          type: string
+          example: CO
+        usageTime:
+          type: string
+          example: "20:00"
+        timeZone:
+          type: string
+          example: America/Bogota
+        language:
+          type: string
+          example: es
+        termsVersion:
+          type: string
+          example: 2026-12-v1
+        termsAcceptedAt:
+          type: string
+          format: date-time
+        adultConfirmedAt:
+          type: string
+          format: date-time
+
+    ValidationError:
+      type: object
+      required: [error, fields]
+      properties:
+        error:
+          type: string
+          examples:
+            - validation_failed
+            - invalid_json
+        fields:
+          type: object
+          description: |
+            Problema de cada campo: `required`, `too_long`, `invalid` u
+            `outdated` (versión de términos que ya no es la vigente).
+          additionalProperties:
+            type: string
+            enum: [required, too_long, invalid, outdated]
+
+    CountriesResponse:
+      type: object
+      properties:
+        language:
+          type: string
+          example: de
+        countries:
+          type: array
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+                example: DE
+              name:
+                type: string
+                example: Deutschland
 
     ErrorResponse:
       type: object

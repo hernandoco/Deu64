@@ -18,7 +18,7 @@ flutter test                      # all tests
 flutter test test/screens/quiz_carousel_screen_test.dart --plain-name "<test name>"   # single test
 ```
 
-Backend (run it before the app, from `../backend`): `go build` then `go run main.go`. It serves `/api/v1/leer_tema`, `/api/v1/preguntas_tema?topicId=…` and `/static/` (scene images), with data in `backend/data/tema.json` and `preguntas.json`.
+Backend (run it before the app, from `../backend`): `go run .` (not `go run main.go`: the backend has several files: `main.go`, `auth.go`, `db.go`, `perfil.go`). Tests: `go test ./...`; the SQL tests in `db_test.go` run only when `TEST_DATABASE_URL` points to a throwaway database with V1–V3 applied (never `deu64_bd`). Content endpoints (`/api/v1/leer_tema`, `/api/v1/preguntas_tema?topicId=…`, `/api/v1/ui`, …, `/static/`) read JSON files from `backend/data/<lang>/`. `GET/PUT /api/v1/perfil` (Bearer access token from Cognito, validated with the user pool JWKS; the email comes from `/oauth2/userInfo`) and `GET /api/v1/paises?lang=xx` use PostgreSQL: `DATABASE_URL`, by default `postgres://postgres@localhost:5432/deu64_bd`, password from `~/.pgpass`. If the database or Cognito's keys are unavailable, those routes answer 503 and the rest keeps working. SQL scripts: `../DataBase/script/files-3/` (V1) and `../DataBase/SQL_negocio_app/archivos generados sql/` (V2, V3).
 
 Only Android is actively used and tested (physical device). The `ios/`, `linux/`, `macos/`, `windows/` and `web/` folders are default Flutter scaffolding; don't spend effort on them unless asked.
 

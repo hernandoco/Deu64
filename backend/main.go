@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -438,6 +439,29 @@ func main() {
 		w.Header().Set("Content-Type", "audio/mp4")
 		http.ServeFile(w, r, dataFile(r, audioFilePath))
 	})
+
+	/* ------------------------------------------------------------------------------------------
+	12-dic-2026: perfil del usuario (formulario de registro) y lista de países.
+	Usan PostgreSQL (db.go) y el token de Cognito (auth.go). Si la base o las
+	claves de Cognito no están disponibles, el resto de la API sigue funcionando
+	y estas rutas responden 503.
+	---------------------------------------------------------------------------------------------------- */
+	ctx := context.Background()
+	var st store // queda nil si no hay base de datos
+	if s, err := openStore(ctx); err != nil {
+		fmt.Println("AVISO: sin base de datos; /api/v1/perfil y /api/v1/paises responderán 503:", err)
+	} else {
+		st = s
+		fmt.Println("Base de datos PostgreSQL conectada")
+	}
+	verifier, err := newCognitoVerifier(ctx)
+	if err != nil {
+		fmt.Println("AVISO: no se pudo configurar la validación de tokens de Cognito:", err)
+	}
+	lookupEmail := cognitoUserInfoEmail(&http.Client{Timeout: 6 * time.Second})
+
+	mux.HandleFunc("/api/v1/perfil", withAuth(verifier, profileHandler(st, lookupEmail)))
+	mux.HandleFunc("/api/v1/paises", countriesHandler(st))
 
 	srv := &http.Server{
 		Addr: addr,
