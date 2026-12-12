@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mobile/l10n/l10n.dart';
 import 'package:mobile/models.dart';
+import 'package:mobile/pages/login_page.dart';
 import 'package:mobile/screens/challenge_screen.dart';
 import 'package:mobile/screens/home_screen.dart';
 import 'package:mobile/screens/info_screen.dart';
@@ -377,7 +378,7 @@ void main() {
     Future<void> chooseLanguage(WidgetTester tester, String name) async {
       await tester.tap(find.byIcon(Icons.language_rounded));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(name).last);
+      await tester.tap(find.widgetWithText(CheckedPopupMenuItem<String>, name));
       // A diferencia de waitForLoad, aquí el tiempo avanza: el menú y la
       // transición al nuevo Home necesitan correr sus animaciones.
       for (var i = 0; i < 50; i++) {
@@ -424,6 +425,71 @@ void main() {
       );
       expect(find.text('Devocional de hoy'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
+    });
+  });
+  group('cerrar sesión', () {
+    setUp(() {
+      imageCache.clear();
+      imageCache.clearLiveImages();
+    });
+
+    Future<FakeAuthService> openHomeWithSession(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final auth = FakeAuthService(hasSession: true);
+      seedCache({});
+      await pumpScreen(
+        tester,
+        HomeScreen(
+          topic: kTopic,
+          imageCacheManager: FakeCacheManager(fails: true),
+          authService: auth,
+        ),
+      );
+      await waitForLoad(tester);
+      return auth;
+    }
+
+    testWidgets('pide confirmación y "Cancelar" no cierra la sesión', (
+      tester,
+    ) async {
+      final auth = await openHomeWithSession(tester);
+
+      await tester.tap(find.byTooltip('Cerrar sesión'));
+      await tester.pumpAndSettle();
+      expect(find.text('¿Quieres cerrar la sesión?'), findsOneWidget);
+
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+
+      expect(auth.logoutCalls, 0);
+      expect(find.byType(HomeScreen), findsOneWidget);
+    });
+
+    testWidgets('al confirmar cierra la sesión y vuelve a pedir el login', (
+      tester,
+    ) async {
+      final auth = await openHomeWithSession(tester);
+
+      await tester.tap(find.byTooltip('Cerrar sesión'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cerrar sesión'),
+        ),
+      );
+      // La pantalla de carga lee el idioma y luego abre el login.
+      for (var i = 0; i < 50 && find.byType(LoginPage).evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+
+      expect(auth.logoutCalls, 1);
+      expect(find.byType(LoginPage), findsOneWidget);
+      expect(find.byType(HomeScreen), findsNothing);
     });
   });
 }

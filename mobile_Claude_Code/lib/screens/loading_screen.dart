@@ -28,6 +28,8 @@ class LoadingScreen extends StatefulWidget {
 
 class _LoadingScreenState extends State<LoadingScreen> {  
   final _api = ApiClient();
+  // Un solo AuthService para el login, la sesión guardada y el Home.
+  late final AuthService _auth = widget.authService ?? AuthService();
   String? _error;
   // Antes era una variable global y quedaba con el texto de la carga anterior.
   String _status = L10n.t('loading.starting');
@@ -150,21 +152,28 @@ class _LoadingScreenState extends State<LoadingScreen> {
     });
 
   try {
-    // 0) Login primero
-    final auth = await Navigator.of(context).push<AuthorizationTokenResponse>(
-      MaterialPageRoute(
-        builder: (_) => LoginPage(authService: widget.authService),
-      ),
-    );
-
+    // 0) Sesión guardada (12-dic-2026): si el refresh token sigue vigente se
+    // entra directo, sin mostrar el login.
+    final hasSession = await _auth.restoreSession();
     if (!mounted) return;
 
-    if (auth == null) {
-      setState(() {
-        _status = L10n.t('loading.cancelled');
-        _cancelled = true;
-      });
-      return;
+    // Sin sesión: login primero
+    if (!hasSession) {
+      final auth = await Navigator.of(context).push<AuthorizationTokenResponse>(
+        MaterialPageRoute(
+          builder: (_) => LoginPage(authService: _auth),
+        ),
+      );
+
+      if (!mounted) return;
+
+      if (auth == null) {
+        setState(() {
+          _status = L10n.t('loading.cancelled');
+          _cancelled = true;
+        });
+        return;
+      }
     }
 
     // 1) cargar contenido Temas
@@ -198,6 +207,7 @@ class _LoadingScreenState extends State<LoadingScreen> {
         builder: (_) => HomeScreen(
           topic: topic,
           imageCacheManager: widget.imageCacheManager,
+          authService: _auth,
         ),
       ),
     );

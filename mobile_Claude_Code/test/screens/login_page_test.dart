@@ -13,11 +13,15 @@ FlutterAppAuthPlatformErrorDetails errorDetails() =>
 
 /// Cliente de AppAuth falso para probar AuthService sin Cognito.
 class FakeAppAuth extends Fake implements FlutterAppAuth {
-  FakeAppAuth(this.onAuthorize);
+  FakeAppAuth(this.onAuthorize, {this.onToken, this.onEndSession});
 
   final Future<AuthorizationTokenResponse> Function(AuthorizationTokenRequest)
   onAuthorize;
+  final Future<TokenResponse> Function(TokenRequest)? onToken;
+  final Future<EndSessionResponse> Function(EndSessionRequest)? onEndSession;
   AuthorizationTokenRequest? lastRequest;
+  final tokenRequests = <TokenRequest>[];
+  final endSessionRequests = <EndSessionRequest>[];
 
   @override
   Future<AuthorizationTokenResponse> authorizeAndExchangeCode(
@@ -26,7 +30,42 @@ class FakeAppAuth extends Fake implements FlutterAppAuth {
     lastRequest = request;
     return onAuthorize(request);
   }
+
+  @override
+  Future<TokenResponse> token(TokenRequest request) {
+    tokenRequests.add(request);
+    return onToken!(request);
+  }
+
+  @override
+  Future<EndSessionResponse> endSession(EndSessionRequest request) {
+    endSessionRequests.add(request);
+    return onEndSession?.call(request) ?? Future.value(EndSessionResponse(null));
+  }
 }
+
+/// Login que no se usa en el test.
+Future<AuthorizationTokenResponse> _noLogin(AuthorizationTokenRequest _) =>
+    Future.error(StateError('no se esperaba login'));
+
+/// Respuesta de Cognito al renovar: access token nuevo, sin refresh token.
+TokenResponse refreshed(DateTime expires, {String? idToken}) => TokenResponse(
+  'access-nuevo',
+  null,
+  expires,
+  idToken,
+  'Bearer',
+  const ['openid', 'email'],
+  null,
+);
+
+FlutterAppAuthPlatformException invalidGrant() =>
+    FlutterAppAuthPlatformException(
+      code: 'token_failed',
+      platformErrorDetails: FlutterAppAuthPlatformErrorDetails(
+        error: 'invalid_grant',
+      ),
+    );
 
 /// Abre el login desde otra pantalla, como hace LoadingScreen, y guarda lo
 /// que devuelve al cerrarse.
@@ -169,7 +208,7 @@ void main() {
     test('pide el login con la configuración de Cognito', () async {
       final appAuth = FakeAppAuth((_) async => tokens());
 
-      await AuthService(appAuth: appAuth).login();
+      await AuthService(appAuth: appAuth, tokenStorage: MemoryTokenStorage()).login();
 
       final req = appAuth.lastRequest!;
       expect(req.clientId, AuthConfig.clientId);
@@ -183,6 +222,7 @@ void main() {
 
       final result = await AuthService(
         appAuth: FakeAppAuth((_) async => t),
+        tokenStorage: MemoryTokenStorage(),
       ).login();
 
       expect(result, same(t));
@@ -190,6 +230,7 @@ void main() {
 
     test('si el usuario cierra el navegador, devuelve null', () async {
       final service = AuthService(
+        tokenStorage: MemoryTokenStorage(),
         appAuth: FakeAppAuth(
           (_) => Future.error(
             FlutterAppAuthUserCancelledException(
@@ -205,6 +246,7 @@ void main() {
 
     test('un error de AppAuth se informa como "Error de AppAuth"', () async {
       final service = AuthService(
+        tokenStorage: MemoryTokenStorage(),
         appAuth: FakeAppAuth(
           (_) => Future.error(
             FlutterAppAuthPlatformException(
@@ -231,6 +273,7 @@ void main() {
       'cualquier otro error se informa como error de autenticación',
       () async {
         final service = AuthService(
+          tokenStorage: MemoryTokenStorage(),
           appAuth: FakeAppAuth((_) => Future.error(StateError('sin red'))),
         );
 
@@ -249,5 +292,176 @@ void main() {
         );
       },
     );
+  });
+
+  group('AuthService: sesión guardada', () {
+    final now = DateTime(2026, 12, 12, 10);
+    DateTime clock() => now;
+
+    test('al iniciar sesión guarda el refresh token y lee el correo', () async {
+      final storage = MemoryTokenStorage();
+      final t = AuthorizationTokenResponse(
+        'access-token',
+        'refresh-token',
+        now.add(const Duration(hours: 1)),
+        fakeJwt({'sub': 'abc-123', 'email': 'ana@example.com'}),
+        'Bearer',
+        const ['openid', 'email'],
+        null,
+        null,
+      );
+      final service = AuthService(
+        appAuth: FakeAppAuth((_) async => t),
+        tokenStorage: storage,
+        clock: clock,
+      );
+
+      await service.login();
+
+      expect(storage.refreshToken, 'refresh-token');
+      expect(service.email, 'ana@example.com');
+      expect(service.userId, 'abc-123');
+      expect(await service.validAccessToken(), 'access-token');
+    });
+
+    test('sin refresh token guardado no hay sesión y no llama a Cognito', () async {
+      final appAuth = FakeAppAuth(_noLogin, onToken: (_) => throw StateError('no'));
+      final service = AuthService(
+        appAuth: appAuth,
+        tokenStorage: MemoryTokenStorage(),
+      );
+
+      expect(await service.restoreSession(), isFalse);
+      expect(await service.validAccessToken(), isNull);
+      expect(appAuth.tokenRequests, isEmpty);
+    });
+
+    test('con refresh token guardado renueva la sesión sin login', () async {
+      final storage = MemoryTokenStorage('refresh-guardado');
+      final appAuth = FakeAppAuth(
+        _noLogin,
+        onToken: (_) async => refreshed(
+          now.add(const Duration(hours: 1)),
+          idToken: fakeJwt({'sub': 'abc-123', 'email': 'ana@example.com'}),
+        ),
+      );
+      final service = AuthService(
+        appAuth: appAuth,
+        tokenStorage: storage,
+        clock: clock,
+      );
+
+      expect(await service.restoreSession(), isTrue);
+
+      final req = appAuth.tokenRequests.single;
+      expect(req.refreshToken, 'refresh-guardado');
+      expect(req.grantType, GrantType.refreshToken);
+      expect(req.clientId, AuthConfig.clientId);
+      expect(await service.validAccessToken(), 'access-nuevo');
+      expect(service.email, 'ana@example.com');
+      // Cognito no mandó refresh token nuevo: se conserva el guardado
+      expect(storage.refreshToken, 'refresh-guardado');
+    });
+
+    test('si Cognito rechaza el refresh token, lo borra', () async {
+      final storage = MemoryTokenStorage('refresh-vencido');
+      final service = AuthService(
+        appAuth: FakeAppAuth(_noLogin, onToken: (_) => Future.error(invalidGrant())),
+        tokenStorage: storage,
+      );
+
+      expect(await service.restoreSession(), isFalse);
+      expect(storage.refreshToken, isNull);
+    });
+
+    test('sin red no hay sesión, pero el refresh token se conserva', () async {
+      final storage = MemoryTokenStorage('refresh-guardado');
+      final service = AuthService(
+        appAuth: FakeAppAuth(
+          _noLogin,
+          onToken: (_) => Future.error(StateError('sin red')),
+        ),
+        tokenStorage: storage,
+      );
+
+      expect(await service.restoreSession(), isFalse);
+      expect(storage.refreshToken, 'refresh-guardado');
+    });
+
+    test('renueva el access token cuando está por vencer', () async {
+      var time = now;
+      final appAuth = FakeAppAuth(
+        _noLogin,
+        onToken: (_) async => refreshed(time.add(const Duration(hours: 1))),
+      );
+      final service = AuthService(
+        appAuth: appAuth,
+        tokenStorage: MemoryTokenStorage('refresh-guardado'),
+        clock: () => time,
+      );
+      await service.restoreSession();
+      expect(appAuth.tokenRequests, hasLength(1));
+
+      // 30 min después sigue vigente: no renueva
+      time = now.add(const Duration(minutes: 30));
+      await service.validAccessToken();
+      expect(appAuth.tokenRequests, hasLength(1));
+
+      // a 30 s de vencer: renueva
+      time = now.add(const Duration(minutes: 59, seconds: 30));
+      expect(await service.validAccessToken(), 'access-nuevo');
+      expect(appAuth.tokenRequests, hasLength(2));
+    });
+
+    test('cerrar sesión borra los tokens y cierra la sesión de Cognito', () async {
+      final storage = MemoryTokenStorage();
+      final idToken = fakeJwt({'sub': 'abc-123', 'email': 'ana@example.com'});
+      final appAuth = FakeAppAuth(
+        (_) async => AuthorizationTokenResponse(
+          'access-token',
+          'refresh-token',
+          now.add(const Duration(hours: 1)),
+          idToken,
+          'Bearer',
+          const ['openid'],
+          null,
+          null,
+        ),
+      );
+      final service = AuthService(
+        appAuth: appAuth,
+        tokenStorage: storage,
+        clock: clock,
+      );
+      await service.login();
+
+      await service.logout();
+
+      expect(storage.refreshToken, isNull);
+      expect(service.email, isNull);
+      expect(await service.validAccessToken(), isNull);
+      final req = appAuth.endSessionRequests.single;
+      expect(req.idTokenHint, idToken);
+      expect(req.postLogoutRedirectUrl, AuthConfig.logoutRedirectUri);
+      expect(req.additionalParameters, {
+        'client_id': AuthConfig.clientId,
+        'logout_uri': AuthConfig.logoutRedirectUri,
+      });
+    });
+
+    test('si el navegador falla al cerrar sesión, igual queda cerrada', () async {
+      final storage = MemoryTokenStorage('refresh-token');
+      final service = AuthService(
+        appAuth: FakeAppAuth(
+          _noLogin,
+          onEndSession: (_) => Future.error(StateError('navegador cerrado')),
+        ),
+        tokenStorage: storage,
+      );
+
+      await service.logout();
+
+      expect(storage.refreshToken, isNull);
+    });
   });
 }

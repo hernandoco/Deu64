@@ -14,6 +14,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:mobile/auth/auth_token.dart';
 import 'package:mobile/services/auth_service.dart';
 import 'package:mobile/theme/app_theme.dart';
 
@@ -70,10 +71,15 @@ Future<void> pumpScreen(WidgetTester tester, Widget screen) {
 /// Espera a que termine la carga (desaparece el indicador de progreso).
 ///
 /// No se usa pumpAndSettle mientras carga porque el indicador gira sin fin.
-Future<void> waitForLoad(WidgetTester tester) async {
+/// [step]: tiempo que avanza en cada vuelta. Hace falta cuando, mientras
+/// carga, hay una animación que debe terminar (p. ej. el cambio de pantalla).
+Future<void> waitForLoad(
+  WidgetTester tester, {
+  Duration step = Duration.zero,
+}) async {
   for (var i = 0; i < 50; i++) {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump();
+    await tester.pump(step);
     if (find.byType(CircularProgressIndicator).evaluate().isEmpty) {
       await tester.pumpAndSettle();
       return;
@@ -142,10 +148,49 @@ AuthorizationTokenResponse tokens() => AuthorizationTokenResponse(
   null,
 );
 
+/// JWT de mentira con [claims] (la app no valida la firma, solo lo lee).
+String fakeJwt(Map<String, Object> claims) {
+  String part(Object o) =>
+      base64Url.encode(utf8.encode(jsonEncode(o))).replaceAll('=', '');
+  return '${part({'alg': 'none'})}.${part(claims)}.firma';
+}
+
+/// Almacenamiento del refresh token en memoria: el real (flutter_secure_storage)
+/// necesita el teléfono.
+class MemoryTokenStorage extends TokenStorage {
+  MemoryTokenStorage([this.refreshToken]);
+
+  String? refreshToken;
+
+  @override
+  Future<void> saveRefreshToken(String token) async => refreshToken = token;
+
+  @override
+  Future<String?> readRefreshToken() async => refreshToken;
+
+  @override
+  Future<void> clear() async => refreshToken = null;
+}
+
 /// AuthService falso: cada login espera a que el test lo complete.
+/// [hasSession]: true simula una sesión guardada (se entra sin login).
 class FakeAuthService extends AuthService {
+  FakeAuthService({this.hasSession = false})
+    : super(tokenStorage: MemoryTokenStorage());
+
+  bool hasSession;
   int calls = 0;
+  int logoutCalls = 0;
   Completer<AuthorizationTokenResponse?> _pending = Completer();
+
+  @override
+  Future<bool> restoreSession() async => hasSession;
+
+  @override
+  Future<void> logout() async {
+    logoutCalls++;
+    hasSession = false;
+  }
 
   @override
   Future<AuthorizationTokenResponse?> login() {

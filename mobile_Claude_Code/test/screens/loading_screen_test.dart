@@ -184,4 +184,26 @@ void main() {
 
     expect(find.byType(HomeScreen), findsOneWidget);
   });
+  testWidgets('con sesión guardada entra al Home sin pedir login', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final auth = FakeAuthService(hasSession: true);
+    seedCache({kTopicCacheKey: kTopicJson});
+
+    await pumpScreen(
+      tester,
+      LoadingScreen(
+        authService: auth,
+        imageCacheManager: FakeCacheManager(fails: true),
+      ),
+    );
+    await waitForLoad(tester, step: const Duration(milliseconds: 100));
+
+    expect(find.byType(LoginPage), findsNothing);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(auth.calls, 0);
+  });
 }

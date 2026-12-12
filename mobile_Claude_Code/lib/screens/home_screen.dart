@@ -8,10 +8,12 @@ import '../audio_cache_manager.dart';
 import '../image_cache_manager.dart';
 import '../l10n/l10n.dart';
 import '../models.dart';
+import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/menu_illustrations.dart';
 import 'challenge_screen.dart';
 import 'info_screen.dart';
+import 'loading_screen.dart';
 import 'prayer_screen.dart';
 import 'quiz_carousel_screen.dart';
 import 'scenes_carousel_screen.dart';
@@ -32,7 +34,15 @@ class HomeScreen extends StatefulWidget {
   /// [sceneImagesCacheManager] (la de la app); los tests pasan una propia.
   final BaseCacheManager? imageCacheManager;
 
-  const HomeScreen({super.key, required this.topic, this.imageCacheManager});
+  /// Sesión del usuario (para cerrar sesión). Si es null se usa uno nuevo.
+  final AuthService? authService;
+
+  const HomeScreen({
+    super.key,
+    required this.topic,
+    this.imageCacheManager,
+    this.authService,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -59,6 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _HomeTab(
               topic: widget.topic,
               imageCacheManager: widget.imageCacheManager,
+              authService: widget.authService,
             ),
             InfoScreen(
               title: L10n.t('nav.teachings'),
@@ -118,8 +129,13 @@ class _HomeScreenState extends State<HomeScreen> {
 class _HomeTab extends StatefulWidget {
   final TopicResponse topic;
   final BaseCacheManager? imageCacheManager;
+  final AuthService? authService;
 
-  const _HomeTab({required this.topic, this.imageCacheManager});
+  const _HomeTab({
+    required this.topic,
+    this.imageCacheManager,
+    this.authService,
+  });
 
   @override
   State<_HomeTab> createState() => _HomeTabState();
@@ -312,6 +328,7 @@ class _HomeTabState extends State<_HomeTab> {
           builder: (_) => HomeScreen(
             topic: results[1] as TopicResponse,
             imageCacheManager: cache,
+            authService: widget.authService,
           ),
         ),
       );
@@ -321,6 +338,39 @@ class _HomeTabState extends State<_HomeTab> {
       setState(() => _changingLanguage = false);
       _showSnack(L10n.t('snack.language_failed'));
     }
+  }
+
+  // Cierra la sesión (tras confirmar) y vuelve al inicio, que pide el login.
+  Future<void> _logout() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(L10n.t('home.logout_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(L10n.t('common.cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(L10n.t('home.logout')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final nav = Navigator.of(context);
+    final auth = widget.authService ?? AuthService();
+    await auth.logout();
+    nav.pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => LoadingScreen(
+          authService: auth,
+          imageCacheManager: widget.imageCacheManager,
+        ),
+      ),
+      (_) => false,
+    );
   }
 
   // Ayuda, Premios y Donación: contenido del backend.
@@ -457,7 +507,20 @@ class _HomeTabState extends State<_HomeTab> {
                 right: 8,
                 child: SafeArea(
                   bottom: false,
-                  child: _LanguageButton(onSelected: _changeLanguage),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _LanguageButton(onSelected: _changeLanguage),
+                      IconButton(
+                        tooltip: L10n.t('home.logout'),
+                        icon: const Icon(
+                          Icons.logout_rounded,
+                          color: Color(0xFF4A2C8F),
+                        ),
+                        onPressed: _logout,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
